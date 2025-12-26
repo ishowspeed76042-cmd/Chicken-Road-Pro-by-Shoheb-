@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pizza Rush - Shoheb Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #87CEEB; touch-action: none; font-family: 'Arial Black', sans-serif; }
+        
+        #menu {
+            position: absolute; width: 100%; height: 100%; 
+            background: linear-gradient(to bottom, #d35400, #f39c12);
+            display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 2000;
+        }
+        .lvl-btn {
+            width: 260px; padding: 18px; margin: 10px; border: none; border-radius: 50px;
+            font-size: 20px; color: white; cursor: pointer; font-weight: 900; 
+            box-shadow: 0 10px 0px #a04000; transition: 0.1s; text-transform: uppercase;
+        }
+        .lvl-btn:active { transform: translateY(5px); box-shadow: 0 5px 0px #a04000; }
+
+        #ui { position: absolute; width: 100%; pointer-events: none; z-index: 100; text-align: center; top: 20px; color: white; }
+        #score { font-size: 60px; color: #f1c40f; text-shadow: 4px 4px 0px #000; margin: 0; }
+        #speed-km { font-size: 22px; font-weight: bold; background: #000; padding: 5px 20px; border-radius: 50px; border: 2px solid #f1c40f; }
+
+        #wind-lines {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 50; display: none;
+            background: repeating-linear-gradient(rgba(255,255,255,0.2) 0px, transparent 1px, transparent 30px);
+        }
+
+        #gameover {
+            display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: #fff; color: #333; padding: 40px; border-radius: 30px; 
+            text-align: center; z-index: 3000; border: 10px solid #d35400;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="menu">
+        <h1 style="color:#fff; font-size: 50px; margin-bottom: 0; text-shadow: 4px 4px 0px #c0392b;">PIZZA RIDER</h1>
+        <h2 style="color:#f1c40f; margin-bottom: 30px; letter-spacing: 5px; background: rgba(0,0,0,0.2); padding: 5px 20px; border-radius: 10px;">MADE BY SHOHEB</h2>
+        
+        <button class="lvl-btn" style="background:#2ecc71" onclick="start(0.02, 3.8)">EASY DELIVERY</button>
+        <button class="lvl-btn" style="background:#e67e22" onclick="start(0.04, 5.5)">FAST RIDER</button>
+        <button class="lvl-btn" style="background:#e74c3c" onclick="start(0.07, 8.0)">EXPRESS PRO</button>
+    </div>
+
+    <div id="ui">
+        <h1 id="score">$0</h1>
+        <div id="speed-km">0 KM/H</div>
+        <div id="nos-status" style="display:none; color:#00f2fe; font-style:italic; font-weight:900; margin-top:10px;">NITRO BOOST 🔥</div>
+    </div>
+
+    <div id="wind-lines"></div>
+
+    <div id="gameover">
+        <h1 style="color:#e74c3c; font-size: 40px;">CRASHED! 💥</h1>
+        <p id="f-score" style="font-size: 24px; font-weight:bold;">Tips: $0</p>
+        <p style="color:#7f8c8d;">Created by Shoheb</p>
+        <button style="padding:15px 45px; background:#d35400; color:#fff; border:none; border-radius:50px; font-size:20px; font-weight:bold; cursor:pointer;" onclick="location.reload()">TRY AGAIN</button>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        let scene, camera, renderer, player, road;
+        let traffic = [], roadLines = [], billboards = [];
+        let gameActive = false, score = 0, speed = 0, lastTap = 0;
+        let trafficDensity = 0.03, maxSpeed = 4, nitroActive = false;
+        let isAccelerating = false, touchX = 0;
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB);
+            scene.fog = new THREE.Fog(0x87CEEB, 100, 1000);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1500);
+            camera.position.set(0, 10, 25);
+            camera.lookAt(0, 4, -50);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+            const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+            sun.position.set(50, 100, 50);
+            scene.add(sun);
+
+            createWorld();
+            createPizzaRider();
+            setupControls();
+            animate();
+        }
+
+        // --- Custom Billboard Texture ---
+        function createShohebSign() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#f1c40f'; ctx.fillRect(0, 0, 512, 256); // Yellow Background
+            ctx.fillStyle = '#000'; ctx.textAlign = 'center';
+            ctx.font = 'bold 40px Arial'; ctx.fillText('MADE BY', 256, 100);
+            ctx.font = '900 90px Arial'; ctx.fillText('SHOHEB', 256, 200);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createWorld() {
+            // Road
+            const roadMat = new THREE.MeshPhongMaterial({ color: 0x222222 });
+            road = new THREE.Mesh(new THREE.PlaneGeometry(50, 2000), roadMat);
+            road.rotation.x = -Math.PI / 2; scene.add(road);
+
+            const shohebTex = createShohebSign();
+
+            for(let i=0; i<30; i++) {
+                // Lines
+                const line = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 15), new THREE.MeshBasicMaterial({color: 0xffffff}));
+                line.rotation.x = -Math.PI / 2; line.position.set(0, 0.1, -i * 60);
+                scene.add(line); roadLines.push(line);
+
+                // SHOHEB Billboards
+                if (i % 3 === 0) {
+                    const board = new THREE.Group();
+                    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 20), new THREE.MeshPhongMaterial({color: 0x333}));
+                    pole.position.y = 10; board.add(pole);
+                    const face = new THREE.Mesh(new THREE.BoxGeometry(20, 10, 1), new THREE.MeshPhongMaterial({map: shohebTex}));
+                    face.position.y = 18; board.add(face);
+                    
+                    board.position.set(i % 2 === 0 ? -35 : 35, 0, -i * 60 - 50);
+                    if (board.position.x > 0) board.rotation.y = -0.5; else board.rotation.y = 0.5;
+                    scene.add(board); billboards.push(board);
+                }
+            }
+        }
+
+        function createPizzaRider() {
+            player = new THREE.Group();
+            
+            // Bike
+            const bike = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 4.5), new THREE.MeshPhongMaterial({color: 0xe74c3c}));
+            bike.position.y = 1.6; player.add(bike);
+
+            // Wheels
+            const wGeo = new THREE.CylinderGeometry(0.8, 0.8, 1, 16);
+            const wMat = new THREE.MeshPhongMaterial({color: 0x111111});
+            const fw = new THREE.Mesh(wGeo, wMat); fw.rotation.z = Math.PI/2; fw.position.set(0, 0.8, -1.8); player.add(fw);
+            const rw = fw.clone(); rw.position.z = 1.8; player.add(rw);
+
+            // Pizza Boy
+            const body = new THREE.Mesh(new THREE.BoxGeometry(1, 1.5, 0.8), new THREE.MeshPhongMaterial({color: 0x3498db}));
+            body.position.set(0, 2.8, 0.2); player.add(body);
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.5), new THREE.MeshPhongMaterial({color: 0xffffff}));
+            head.position.set(0, 3.8, 0.2); player.add(head);
+
+            // Pizza Box (BIG)
+            const pBox = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.8, 0.6), new THREE.MeshPhongMaterial({color: 0xd35400}));
+            pBox.position.set(0, 2.8, 1.0); player.add(pBox);
+
+            scene.add(player);
+        }
+
+        function setupControls() {
+            window.addEventListener('pointerdown', (e) => {
+                isAccelerating = true;
+                touchX = (e.clientX / window.innerWidth) * 2 - 1;
+                let now = Date.now();
+                if (now - lastTap < 300) {
+                    nitroActive = !nitroActive;
+                    document.getElementById('nos-status').style.display = nitroActive ? 'block' : 'none';
+                    document.getElementById('wind-lines').style.display = nitroActive ? 'block' : 'none';
+                }
+                lastTap = now;
+            });
+            window.addEventListener('pointermove', (e) => { if(isAccelerating) touchX = (e.clientX / window.innerWidth) * 2 - 1; });
+            window.addEventListener('pointerup', () => isAccelerating = false);
+        }
+
+        function start(dens, mS) {
+            trafficDensity = dens; maxSpeed = mS;
+            document.getElementById('menu').style.display = 'none';
+            gameActive = true;
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            let targetMax = nitroActive ? maxSpeed * 2.5 : maxSpeed;
+            if (isAccelerating) speed = THREE.MathUtils.lerp(speed, targetMax, 0.05);
+            else speed = THREE.MathUtils.lerp(speed, 0, 0.03);
+
+            // Steering & Lean
+            let targetX = touchX * 20;
+            player.position.x = THREE.MathUtils.lerp(player.position.x, targetX, 0.1);
+            player.rotation.z = (player.position.x - targetX) * 0.1;
+
+            // Environment Speed
+            roadLines.forEach(l => { l.position.z += speed * 4; if(l.position.z > 50) l.position.z = -1500; });
+            billboards.forEach(b => { b.position.z += speed * 4; if(b.position.z > 100) b.position.z = -1500; });
+
+            // Traffic
+            if (Math.random() < trafficDensity) {
+                const car = new THREE.Mesh(new THREE.BoxGeometry(7, 4.5, 12), new THREE.MeshPhongMaterial({color: Math.random()*0xffffff}));
+                car.position.set((Math.floor(Math.random()*3)-1)*16, 2.2, -1000);
+                car.speed = 1 + Math.random() * 2;
+                scene.add(car); traffic.push(car);
+            }
+
+            // Collision
+            const pBox = new THREE.Box3().setFromObject(player);
+            for (let i = traffic.length - 1; i >= 0; i--) {
+                let car = traffic[i]; car.position.z += (speed * 4) - car.speed;
+                if (pBox.intersectsBox(new THREE.Box3().setFromObject(car))) {
+                    gameActive = false;
+                    document.getElementById('gameover').style.display='block';
+                    document.getElementById('f-score').innerText = "Tips: $" + score;
+                }
+                if (car.position.z > 100) { scene.remove(car); traffic.splice(i, 1); score += 10; }
+            }
+            document.getElementById('score').innerText = "$" + score;
+            document.getElementById('speed-km').innerText = Math.floor(speed * 125) + " KM/H";
+        }
+
+        function animate() { requestAnimationFrame(animate); update(); renderer.render(scene, camera); }
+        init();
+    </script>
+</body>
+</html>
